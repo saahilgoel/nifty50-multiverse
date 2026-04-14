@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>STOCK MULTIVERSE</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{overflow:hidden;background:#000;font-family:'Courier New',monospace;cursor:crosshair}
+  canvas{display:block}
+  #loading{position:fixed;inset:0;z-index:1000;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#0a0a2e 0%,#000 70%);color:#7b68ee;font-size:16px;letter-spacing:6px;transition:opacity 1.5s}
+  #loading.hidden{opacity:0;pointer-events:none}
+  .loader{width:100px;height:100px;border:2px solid #0a0a3e;border-top-color:#7b68ee;border-right-color:#ff44aa;border-radius:50%;animation:spin 0.8s linear infinite;margin-bottom:30px}
+  .loader2{position:absolute;width:70px;height:70px;border:2px solid transparent;border-bottom-color:#00ff88;border-left-color:#44aaff;border-radius:50%;animation:spin 1.2s linear infinite reverse}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .pulse{animation:pulse 1.5s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:0.3}50%{opacity:1}}
+  #hud{position:fixed;top:20px;left:20px;z-index:100;color:#8b7dff;font-size:11px;pointer-events:none}
+  #hud h1{font-size:32px;font-weight:900;letter-spacing:8px;color:#c4b5ff;text-shadow:0 0 40px rgba(123,104,238,0.6),0 0 80px rgba(123,104,238,0.3),0 0 120px rgba(123,104,238,0.1)}
+  #hud .sub{color:#444;margin-top:4px;font-size:10px;letter-spacing:3px}
+  #indices-hud{position:fixed;top:20px;right:20px;z-index:100;pointer-events:none;text-align:right}
+  .idx-item{display:flex;justify-content:flex-end;gap:10px;margin-bottom:3px;font-size:11px;font-family:'Courier New',monospace}
+  .idx-name{color:#666}
+  .idx-price{color:#aaa}
+  .idx-change{font-weight:bold}
+  .idx-change.up{color:#00ff88;text-shadow:0 0 8px rgba(0,255,136,0.3)}
+  .idx-change.down{color:#ff4466;text-shadow:0 0 8px rgba(255,68,102,0.3)}
+  #legend{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:100;color:#333;font-size:9px;pointer-events:none;letter-spacing:2px;text-align:center}
+  #tooltip{position:fixed;z-index:200;pointer-events:none;background:rgba(5,5,20,0.95);border:1px solid rgba(123,104,238,0.2);border-radius:8px;padding:12px 16px;color:#ccc;font-size:11px;backdrop-filter:blur(20px);display:none;min-width:180px;box-shadow:0 0 40px rgba(123,104,238,0.1),inset 0 0 30px rgba(123,104,238,0.03)}
+  #tooltip .tt-symbol{font-size:15px;font-weight:bold;color:#fff;letter-spacing:2px}
+  #tooltip .tt-name{color:#555;font-size:9px;margin-bottom:6px}
+  #tooltip .tt-price{font-size:20px;font-weight:bold;margin:3px 0}
+  #tooltip .tt-change{font-size:12px;font-weight:bold}
+  #tooltip .tt-row{display:flex;justify-content:space-between;color:#444;margin-top:3px;font-size:9px}
+  .green{color:#00ff88!important}
+  .red{color:#ff4466!important}
+  #vignette{position:fixed;inset:0;pointer-events:none;z-index:50;background:radial-gradient(ellipse at center,transparent 40%,rgba(0,0,0,0.6) 100%)}
+  #scanlines{position:fixed;inset:0;pointer-events:none;z-index:51;background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.03) 2px,rgba(0,0,0,0.03) 4px);opacity:0.5}
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div style="position:relative;display:flex;align-items:center;justify-content:center">
+    <div class="loader"></div>
+    <div class="loader2"></div>
+  </div>
+  <div class="pulse" style="margin-top:20px">INITIALIZING MULTIVERSE</div>
+  <div style="color:#222;font-size:10px;margin-top:8px;letter-spacing:3px">Connecting to global markets...</div>
+</div>
+
+<div id="hud" style="display:none">
+  <h1>MULTIVERSE</h1>
+  <div class="sub" id="hud-date"></div>
+</div>
+
+<div id="indices-hud" style="display:none"></div>
+
+<div id="legend" style="display:none">
+  INNER RING: NIFTY 50 &nbsp;&bull;&nbsp; OUTER ORBITS: GLOBAL INDICES &nbsp;&bull;&nbsp; DRAG TO ORBIT &nbsp;&bull;&nbsp; SCROLL TO ZOOM
+</div>
+
+<div id="tooltip"></div>
+<div id="vignette"></div>
+<div id="scanlines"></div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.162.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.162.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+
+// ━━━ FETCH DATA ━━━
+const [stocks, indices] = await Promise.all([
+  fetch('/api/stocks').then(r => r.json()).catch(() => []),
+  fetch('/api/indices').then(r => r.json()).catch(() => [])
+]);
+
+if (!stocks.length) {
+  document.getElementById('loading').innerHTML = '<div style="color:#ff4466">Failed to load. Refresh.</div>';
+  throw new Error('No data');
+}
+
+stocks.sort((a, b) => b.changePercent - a.changePercent);
+
+// HUD
+document.getElementById('hud-date').textContent = new Date().toLocaleDateString('en-IN', { weekday:'long', year:'numeric', month:'long', day:'numeric' });
+
+// Indices HUD
+const idxHud = document.getElementById('indices-hud');
+if (indices.length) {
+  idxHud.innerHTML = indices.map(idx => {
+    const up = idx.changePercent >= 0;
+    return `<div class="idx-item">
+      <span class="idx-name">${idx.displayName || idx.name}</span>
+      <span class="idx-price">${idx.price.toLocaleString()}</span>
+      <span class="idx-change ${up?'up':'down'}">${up?'+':''}${idx.changePercent.toFixed(2)}%</span>
+    </div>`;
+  }).join('');
+}
+
+// ━━━ SCENE ━━━
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x000008, 0.0015);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.1, 5000);
+camera.position.set(0, 55, 85);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.8;
+document.body.appendChild(renderer.domElement);
+
+// ━━━ POST PROCESSING (MAX) ━━━
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+
+// BLOOM — cranked
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 2.5, 0.5, 0.1);
+composer.addPass(bloom);
+
+// CHROMATIC ABERRATION
+const ChromaShader = {
+  uniforms: { tDiffuse: { value: null }, amount: { value: 0.003 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv;
+    void main(){
+      vec2 d = amount * (vUv - 0.5);
+      float r = texture2D(tDiffuse, vUv + d).r;
+      float g = texture2D(tDiffuse, vUv).g;
+      float b = texture2D(tDiffuse, vUv - d).b;
+      gl_FragColor = vec4(r, g, b, 1.0);
+    }`
+};
+composer.addPass(new ShaderPass(ChromaShader));
+
+// FILM GRAIN + VIGNETTE SHADER
+const FilmShader = {
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, intensity: { value: 0.08 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float time; uniform float intensity; varying vec2 vUv;
+    float rand(vec2 co){ return fract(sin(dot(co,vec2(12.9898,78.233)))*43758.5453); }
+    void main(){
+      vec4 color = texture2D(tDiffuse, vUv);
+      float grain = rand(vUv * time) * intensity;
+      color.rgb += grain - intensity * 0.5;
+      gl_FragColor = color;
+    }`
+};
+const filmPass = new ShaderPass(FilmShader);
+composer.addPass(filmPass);
+composer.addPass(new OutputPass());
+
+// ━━━ CONTROLS ━━━
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.04;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.25;
+controls.minDistance = 10;
+controls.maxDistance = 300;
+controls.maxPolarAngle = Math.PI * 0.88;
+controls.target.set(0, 5, 0);
+
+// ━━━ LIGHTS ━━━
+scene.add(new THREE.AmbientLight(0x0a0a20, 1.0));
+const centerLight = new THREE.PointLight(0x7b68ee, 3, 200);
+centerLight.position.set(0, 20, 0);
+scene.add(centerLight);
+const greenLight = new THREE.PointLight(0x00ff88, 1.5, 120);
+greenLight.position.set(40, 10, 0);
+scene.add(greenLight);
+const redLight = new THREE.PointLight(0xff4466, 1.5, 120);
+redLight.position.set(-40, 10, 0);
+scene.add(redLight);
+
+// ━━━ STARFIELD (5 LAYERS) ━━━
+function mkStars(n, spread, size, color, opacity=0.9) {
+  const g = new THREE.BufferGeometry();
+  const p = new Float32Array(n*3);
+  for(let i=0;i<n;i++){p[i*3]=(Math.random()-0.5)*spread;p[i*3+1]=(Math.random()-0.5)*spread;p[i*3+2]=(Math.random()-0.5)*spread;}
+  g.setAttribute('position',new THREE.BufferAttribute(p,3));
+  return new THREE.Points(g, new THREE.PointsMaterial({color,size,transparent:true,opacity,sizeAttenuation:true,blending:THREE.AdditiveBlending,depthWrite:false}));
+}
+scene.add(mkStars(6000, 2000, 0.4, 0xffffff, 0.7));
+scene.add(mkStars(3000, 1500, 0.8, 0xaabbff, 0.5));
+scene.add(mkStars(1500, 1200, 1.5, 0x7b68ee, 0.4));
+scene.add(mkStars(800, 1000, 2.5, 0xff88cc, 0.2));
+scene.add(mkStars(400, 800, 3.5, 0x44ffaa, 0.15));
+
+// ━━━ NEBULA (DENSE) ━━━
+for (let layer = 0; layer < 3; layer++) {
+  const n = 600;
+  const g = new THREE.BufferGeometry();
+  const p = new Float32Array(n*3), c = new Float32Array(n*3);
+  for(let i=0;i<n;i++){
+    const th=Math.random()*Math.PI*2, r=80+Math.random()*500;
+    p[i*3]=Math.cos(th)*r+(Math.random()-0.5)*250;
+    p[i*3+1]=(Math.random()-0.5)*200+layer*30;
+    p[i*3+2]=Math.sin(th)*r+(Math.random()-0.5)*250;
+    const col=new THREE.Color().setHSL(0.6+Math.random()*0.3+layer*0.1,0.7,0.12+Math.random()*0.08);
+    c[i*3]=col.r;c[i*3+1]=col.g;c[i*3+2]=col.b;
+  }
+  g.setAttribute('position',new THREE.BufferAttribute(p,3));
+  g.setAttribute('color',new THREE.BufferAttribute(c,3));
+  const nebula = new THREE.Points(g, new THREE.PointsMaterial({size:18+layer*5,transparent:true,opacity:0.08,vertexColors:true,sizeAttenuation:true,blending:THREE.AdditiveBlending,depthWrite:false}));
+  nebula.userData.rotSpeed = 0.00005 * (layer+1) * (layer%2===0?1:-1);
+  scene.add(nebula);
+}
+
+// ━━━ GROUND RINGS (3 concentric) ━━━
+[38,60,85].forEach((r, i) => {
+  const colors = [0x7b68ee, 0x00ff88, 0xff44aa];
+  const g = new THREE.RingGeometry(r-0.3, r+0.3, 160);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({color:colors[i],transparent:true,opacity:0.15,side:THREE.DoubleSide,blending:THREE.AdditiveBlending}));
+  m.rotation.x=-Math.PI/2; m.position.y=-0.5;
+  scene.add(m);
+  // Outer glow
+  const g2 = new THREE.RingGeometry(r-1.5, r+1.5, 160);
+  const m2 = new THREE.Mesh(g2, new THREE.MeshBasicMaterial({color:colors[i],transparent:true,opacity:0.04,side:THREE.DoubleSide,blending:THREE.AdditiveBlending}));
+  m2.rotation.x=-Math.PI/2; m2.position.y=-0.5;
+  scene.add(m2);
+});
+
+// ━━━ GRID FLOOR ━━━
+const grid = new THREE.GridHelper(300, 80, 0x111144, 0x080820);
+grid.position.y=-0.5; grid.material.transparent=true; grid.material.opacity=0.2;
+scene.add(grid);
+
+// ━━━ NIFTY 50 PILLARS (INNER RING r=38) ━━━
+const stockMeshes = [];
+const maxChange = Math.max(...stocks.map(s=>Math.abs(s.changePercent)),0.5);
+
+stocks.forEach((stock, i) => {
+  const angle = (i/stocks.length)*Math.PI*2 - Math.PI/2;
+  const x = Math.cos(angle)*38, z = Math.sin(angle)*38;
+  const isG = stock.changePercent >= 0;
+  const norm = Math.abs(stock.changePercent)/maxChange;
+  const h = Math.max(norm*28, 1.5);
+  const baseColor = isG ? new THREE.Color(0x00ff88) : new THREE.Color(0xff4466);
+
+  // Pillar
+  const geo = new THREE.CylinderGeometry(0.35, 0.55, h, 8);
+  const mat = new THREE.MeshStandardMaterial({
+    color: baseColor.clone().multiplyScalar(0.3),
+    emissive: baseColor, emissiveIntensity: 0.3+norm*0.8,
+    metalness:0.9, roughness:0.15, transparent:true, opacity:0.9
+  });
+  const pillar = new THREE.Mesh(geo, mat);
+  pillar.position.set(x, isG ? h/2 : -h/2, z);
+  pillar.userData = { stock, baseHeight: h, isGainer: isG };
+  scene.add(pillar);
+  stockMeshes.push(pillar);
+
+  // Glowing tip
+  const tip = new THREE.Mesh(
+    new THREE.SphereGeometry(0.5+norm*0.5, 12, 12),
+    new THREE.MeshBasicMaterial({color:baseColor,transparent:true,opacity:0.95,blending:THREE.AdditiveBlending})
+  );
+  tip.position.set(x, isG?h:-h, z);
+  scene.add(tip);
+
+  // Vertical light beam (top 10 movers)
+  if (i < 5 || i >= stocks.length-5) {
+    const beamH = 80;
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03, 0.5, beamH, 6),
+      new THREE.MeshBasicMaterial({color:baseColor,transparent:true,opacity:0.07,blending:THREE.AdditiveBlending,depthWrite:false})
+    );
+    beam.position.set(x, isG?beamH/2:-beamH/2, z);
+    scene.add(beam);
+  }
+
+  // Base pulse ring
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.5, 1.2+norm, 20),
+    new THREE.MeshBasicMaterial({color:baseColor,transparent:true,opacity:0.12,side:THREE.DoubleSide,blending:THREE.AdditiveBlending})
+  );
+  ring.rotation.x=-Math.PI/2; ring.position.set(x,0.01,z);
+  scene.add(ring);
+});
+
+// ━━━ GLOBAL INDEX ORBS (OUTER ORBITS) ━━━
+const indexMeshes = [];
+const indexOrbitData = [];
+indices.forEach((idx, i) => {
+  const isG = idx.changePercent >= 0;
+  const baseColor = isG ? new THREE.Color(0x44ddff) : new THREE.Color(0xff8844);
+  const orbitR = 60 + (i % 3) * 12;
+  const angle = (i / indices.length) * Math.PI * 2;
+  const y = 5 + Math.sin(i * 1.3) * 10;
+
+  // Main orb
+  const orbGeo = new THREE.IcosahedronGeometry(2 + Math.abs(idx.changePercent) * 0.3, 1);
+  const orbMat = new THREE.MeshStandardMaterial({
+    color: baseColor.clone().multiplyScalar(0.2),
+    emissive: baseColor, emissiveIntensity: 0.6,
+    metalness: 1.0, roughness: 0.1, transparent: true, opacity: 0.85, wireframe: false
+  });
+  const orb = new THREE.Mesh(orbGeo, orbMat);
+  orb.position.set(Math.cos(angle)*orbitR, y, Math.sin(angle)*orbitR);
+  orb.userData = { stock: idx, isGainer: isG };
+  scene.add(orb);
+  indexMeshes.push(orb);
+
+  // Wireframe glow
+  const wire = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(3 + Math.abs(idx.changePercent)*0.4, 1),
+    new THREE.MeshBasicMaterial({color:baseColor,transparent:true,opacity:0.08,wireframe:true,blending:THREE.AdditiveBlending})
+  );
+  wire.position.copy(orb.position);
+  scene.add(wire);
+
+  // Label
+  const sprite = makeSpriteLabel(idx.displayName || idx.name, idx.changePercent);
+  sprite.position.set(orb.position.x, orb.position.y + 4, orb.position.z);
+  sprite.scale.set(8, 2, 1);
+  scene.add(sprite);
+
+  indexOrbitData.push({ orb, wire, sprite, orbitR, angle, y, speed: 0.02 + Math.random()*0.015 });
+});
+
+function makeSpriteLabel(text, pct) {
+  const c = document.createElement('canvas');
+  c.width=256;c.height=64;
+  const ctx=c.getContext('2d');
+  ctx.fillStyle = pct>=0?'#44ddff':'#ff8844';
+  ctx.font='bold 20px Courier New';
+  ctx.textAlign='center';
+  ctx.fillText(text,128,25);
+  ctx.font='16px Courier New';
+  ctx.fillText(`${pct>=0?'+':''}${pct.toFixed(2)}%`,128,50);
+  const tex=new THREE.CanvasTexture(c);
+  return new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,opacity:0.85,depthWrite:false,blending:THREE.AdditiveBlending}));
+}
+
+// ━━━ NIFTY LABELS ━━━
+stocks.forEach((stock, i) => {
+  const angle = (i/stocks.length)*Math.PI*2 - Math.PI/2;
+  const x = Math.cos(angle)*38, z = Math.sin(angle)*38;
+  const isG = stock.changePercent>=0;
+  const h = Math.max((Math.abs(stock.changePercent)/maxChange)*28, 1.5);
+
+  const c=document.createElement('canvas');c.width=256;c.height=80;
+  const ctx=c.getContext('2d');
+  ctx.fillStyle=isG?'#00ff88':'#ff4466';
+  ctx.font='bold 18px Courier New';ctx.textAlign='center';
+  ctx.fillText(stock.symbol,128,25);
+  ctx.fillStyle='#ddd';ctx.font='bold 15px Courier New';
+  ctx.fillText(`₹${stock.price.toLocaleString('en-IN')}`,128,48);
+  ctx.fillStyle=isG?'#00ff88':'#ff4466';ctx.font='12px Courier New';
+  ctx.fillText(`${isG?'+':''}${stock.changePercent.toFixed(2)}%`,128,68);
+  const tex=new THREE.CanvasTexture(c);
+  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true,opacity:0.8,depthWrite:false}));
+  sprite.scale.set(7,2.5,1);
+  sprite.position.set(x, isG?h+3:-h-3, z);
+  scene.add(sprite);
+});
+
+// ━━━ PARTICLE FOUNTAINS ━━━
+const particleSystems = [];
+stocks.forEach((stock, i) => {
+  const angle=(i/stocks.length)*Math.PI*2-Math.PI/2;
+  const x=Math.cos(angle)*38, z=Math.sin(angle)*38;
+  const isG=stock.changePercent>=0;
+  const count=20;
+  const g=new THREE.BufferGeometry();
+  const pos=new Float32Array(count*3), vels=[];
+  for(let j=0;j<count;j++){
+    pos[j*3]=x+(Math.random()-0.5)*0.5;
+    pos[j*3+1]=Math.random()*12*(isG?1:-1);
+    pos[j*3+2]=z+(Math.random()-0.5)*0.5;
+    vels.push({x:(Math.random()-0.5)*0.03,y:(isG?1:-1)*(0.06+Math.random()*0.12),z:(Math.random()-0.5)*0.03,life:Math.random()});
+  }
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  const pts=new THREE.Points(g,new THREE.PointsMaterial({color:isG?0x00ff88:0xff4466,size:0.5,transparent:true,opacity:0.7,blending:THREE.AdditiveBlending,depthWrite:false}));
+  scene.add(pts);
+  particleSystems.push({pts,vels,bx:x,bz:z,isG});
+});
+
+// ━━━ SHOOTING STARS ━━━
+const shootingStars=[];
+function spawnShootingStar(){
+  const len=30, g=new THREE.BufferGeometry(), pos=new Float32Array(len*3);
+  const start=new THREE.Vector3((Math.random()-0.5)*500,120+Math.random()*100,(Math.random()-0.5)*500);
+  const dir=new THREE.Vector3((Math.random()-0.5)*2,-1-Math.random(),(Math.random()-0.5)*2).normalize();
+  for(let i=0;i<len;i++){pos[i*3]=start.x+dir.x*i*3;pos[i*3+1]=start.y+dir.y*i*3;pos[i*3+2]=start.z+dir.z*i*3;}
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  const colors=[0xffffff,0x88ccff,0xff88cc,0x88ffaa];
+  const m=new THREE.Points(g,new THREE.PointsMaterial({color:colors[Math.floor(Math.random()*4)],size:2,transparent:true,opacity:0.9,blending:THREE.AdditiveBlending,depthWrite:false}));
+  scene.add(m);
+  shootingStars.push({mesh:m,dir,speed:3+Math.random()*5,life:0});
+}
+
+// ━━━ CENTRAL SINGULARITY ━━━
+const singularity = new THREE.Group();
+scene.add(singularity);
+
+// Core orb
+const coreOrb = new THREE.Mesh(
+  new THREE.SphereGeometry(4, 32, 32),
+  new THREE.MeshBasicMaterial({color:0x7b68ee,transparent:true,opacity:0.2,blending:THREE.AdditiveBlending})
+);
+singularity.add(coreOrb);
+
+// Rotating rings
+for(let i=0;i<4;i++){
+  const rg = new THREE.Mesh(
+    new THREE.TorusGeometry(5+i*2, 0.05, 8, 100),
+    new THREE.MeshBasicMaterial({color:new THREE.Color().setHSL(0.7+i*0.08,0.8,0.5),transparent:true,opacity:0.2,blending:THREE.AdditiveBlending})
+  );
+  rg.rotation.x = i*0.5;
+  rg.rotation.z = i*0.3;
+  rg.userData.rotX = 0.003*(i+1);
+  rg.userData.rotZ = 0.002*(i+1)*(i%2===0?1:-1);
+  singularity.add(rg);
+}
+
+// Energy wisps around core
+const wispCount=300;
+const wispGeo=new THREE.BufferGeometry();
+const wispPos=new Float32Array(wispCount*3);
+const wispCol=new Float32Array(wispCount*3);
+for(let i=0;i<wispCount;i++){
+  const th=Math.random()*Math.PI*2, ph=Math.random()*Math.PI, r=3+Math.random()*8;
+  wispPos[i*3]=Math.sin(ph)*Math.cos(th)*r;
+  wispPos[i*3+1]=Math.sin(ph)*Math.sin(th)*r+10;
+  wispPos[i*3+2]=Math.cos(ph)*r;
+  const col=new THREE.Color().setHSL(0.6+Math.random()*0.3,0.9,0.5);
+  wispCol[i*3]=col.r;wispCol[i*3+1]=col.g;wispCol[i*3+2]=col.b;
+}
+wispGeo.setAttribute('position',new THREE.BufferAttribute(wispPos,3));
+wispGeo.setAttribute('color',new THREE.BufferAttribute(wispCol,3));
+const wisps=new THREE.Points(wispGeo,new THREE.PointsMaterial({size:1,vertexColors:true,transparent:true,opacity:0.6,blending:THREE.AdditiveBlending,depthWrite:false}));
+singularity.add(wisps);
+singularity.position.set(0,10,0);
+
+// ━━━ AURORA (5 BANDS) ━━━
+const auroraUniforms = [];
+for(let b=0;b<5;b++){
+  const g=new THREE.PlaneGeometry(600,100,150,1);
+  const u={uTime:{value:0},uColor:{value:new THREE.Color().setHSL(0.45+b*0.1,0.9,0.35)},uOff:{value:b*1.8}};
+  const m=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,uniforms:u,
+    vertexShader:`uniform float uTime;uniform float uOff;varying vec2 vUv;void main(){vUv=uv;vec3 p=position;p.y+=sin(p.x*0.008+uTime*0.25+uOff)*20.0+cos(p.x*0.012+uTime*0.15)*10.0;p.z+=cos(p.x*0.01+uTime*0.18+uOff)*15.0;gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`,
+    fragmentShader:`uniform vec3 uColor;varying vec2 vUv;void main(){float a=smoothstep(0.0,0.35,vUv.y)*smoothstep(1.0,0.65,vUv.y)*smoothstep(0.0,0.15,vUv.x)*smoothstep(1.0,0.85,vUv.x);gl_FragColor=vec4(uColor,a*0.06);}`
+  });
+  const mesh=new THREE.Mesh(g,m);
+  mesh.position.set(0,70+b*15,-200+b*40);
+  mesh.rotation.x=-0.15;
+  scene.add(mesh);
+  auroraUniforms.push(u);
+}
+
+// ━━━ CONSTELLATION LINES ━━━
+const linePos=[];
+stocks.forEach((_,i)=>{
+  const a1=(i/stocks.length)*Math.PI*2-Math.PI/2;
+  const a2=((i+1)/stocks.length)*Math.PI*2-Math.PI/2;
+  linePos.push(Math.cos(a1)*38,0,Math.sin(a1)*38, Math.cos(a2)*38,0,Math.sin(a2)*38);
+});
+const lg=new THREE.BufferGeometry();
+lg.setAttribute('position',new THREE.Float32BufferAttribute(linePos,3));
+scene.add(new THREE.LineSegments(lg,new THREE.LineBasicMaterial({color:0x222255,transparent:true,opacity:0.3})));
+
+// ━━━ ENERGY PULSES (waves from center) ━━━
+const pulseRings = [];
+function spawnPulse() {
+  const g = new THREE.RingGeometry(0.5, 1, 64);
+  const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({color:0x7b68ee,transparent:true,opacity:0.3,side:THREE.DoubleSide,blending:THREE.AdditiveBlending,depthWrite:false}));
+  m.rotation.x=-Math.PI/2; m.position.y=0.5;
+  scene.add(m);
+  pulseRings.push({mesh:m,scale:1,life:0});
+}
+
+// ━━━ FLOATING DUST / COSMIC PARTICLES ━━━
+const dustCount=2000;
+const dustGeo=new THREE.BufferGeometry();
+const dustPos=new Float32Array(dustCount*3);
+const dustVel=[];
+for(let i=0;i<dustCount;i++){
+  dustPos[i*3]=(Math.random()-0.5)*200;
+  dustPos[i*3+1]=(Math.random()-0.5)*100;
+  dustPos[i*3+2]=(Math.random()-0.5)*200;
+  dustVel.push({x:(Math.random()-0.5)*0.01,y:0.005+Math.random()*0.02,z:(Math.random()-0.5)*0.01});
+}
+dustGeo.setAttribute('position',new THREE.BufferAttribute(dustPos,3));
+const dust=new THREE.Points(dustGeo,new THREE.PointsMaterial({color:0x8877dd,size:0.3,transparent:true,opacity:0.25,blending:THREE.AdditiveBlending,depthWrite:false}));
+scene.add(dust);
+
+// ━━━ TOOLTIP ━━━
+const raycaster=new THREE.Raycaster();
+const mouse=new THREE.Vector2();
+const tooltip=document.getElementById('tooltip');
+const allClickable=[...stockMeshes,...indexMeshes];
+
+renderer.domElement.addEventListener('mousemove',e=>{
+  mouse.x=(e.clientX/innerWidth)*2-1;
+  mouse.y=-(e.clientY/innerHeight)*2+1;
+  raycaster.setFromCamera(mouse,camera);
+  const hits=raycaster.intersectObjects(allClickable);
+  if(hits.length>0){
+    const s=hits[0].object.userData.stock;
+    const isG=s.changePercent>=0;
+    tooltip.style.display='block';
+    tooltip.style.left=e.clientX+15+'px';
+    tooltip.style.top=e.clientY+15+'px';
+    tooltip.innerHTML=`
+      <div class="tt-symbol">${s.symbol}</div>
+      <div class="tt-name">${s.displayName||s.name}</div>
+      <div class="tt-price ${isG?'green':'red'}">₹${s.price.toLocaleString('en-IN')}</div>
+      <div class="tt-change ${isG?'green':'red'}">${isG?'+':''}${s.change.toFixed(2)} (${isG?'+':''}${s.changePercent.toFixed(2)}%)</div>
+      <div class="tt-row"><span>Prev Close</span><span>₹${s.prevClose.toLocaleString('en-IN')}</span></div>
+      <div class="tt-row"><span>High</span><span>₹${s.high?.toLocaleString('en-IN')||'-'}</span></div>
+      <div class="tt-row"><span>Low</span><span>₹${s.low?.toLocaleString('en-IN')||'-'}</span></div>
+      <div class="tt-row"><span>Volume</span><span>${s.volume?(s.volume/1e6).toFixed(1)+'M':'-'}</span></div>`;
+  } else tooltip.style.display='none';
+});
+
+// ━━━ SHOW UI ━━━
+setTimeout(()=>{
+  document.getElementById('loading').classList.add('hidden');
+  document.getElementById('hud').style.display='block';
+  document.getElementById('indices-hud').style.display='block';
+  document.getElementById('legend').style.display='block';
+},1200);
+
+// ━━━ ANIMATION LOOP ━━━
+const clock=new THREE.Clock();
+let shootT=0, pulseT=0;
+
+function animate(){
+  requestAnimationFrame(animate);
+  const t=clock.getElapsedTime();
+  controls.update();
+
+  // Pillar pulse
+  stockMeshes.forEach((m,i)=>{
+    m.scale.x=m.scale.z=1+Math.sin(t*2.5+i*0.4)*0.05;
+    m.material.emissiveIntensity=0.3+Math.sin(t*3+i*0.7)*0.2+(Math.abs(m.userData.stock.changePercent)/maxChange)*0.5;
+  });
+
+  // Index orbs orbit
+  indexOrbitData.forEach(d=>{
+    d.angle+=d.speed*0.01;
+    d.orb.position.x=Math.cos(d.angle)*d.orbitR;
+    d.orb.position.z=Math.sin(d.angle)*d.orbitR;
+    d.orb.position.y=d.y+Math.sin(t*0.5+d.angle)*3;
+    d.orb.rotation.x+=0.01; d.orb.rotation.y+=0.015;
+    d.wire.position.copy(d.orb.position);
+    d.wire.rotation.copy(d.orb.rotation);
+    d.sprite.position.set(d.orb.position.x,d.orb.position.y+4.5,d.orb.position.z);
+  });
+
+  // Particles
+  particleSystems.forEach(ps=>{
+    const pos=ps.pts.geometry.attributes.position;
+    for(let j=0;j<ps.vels.length;j++){
+      const v=ps.vels[j];
+      pos.array[j*3]+=v.x;pos.array[j*3+1]+=v.y;pos.array[j*3+2]+=v.z;
+      v.life+=0.006;
+      if(v.life>1){pos.array[j*3]=ps.bx+(Math.random()-0.5)*0.5;pos.array[j*3+1]=0;pos.array[j*3+2]=ps.bz+(Math.random()-0.5)*0.5;v.life=0;}
+    }
+    pos.needsUpdate=true;
+  });
+
+  // Dust
+  const dp=dust.geometry.attributes.position;
+  for(let i=0;i<dustCount;i++){
+    dp.array[i*3]+=dustVel[i].x;
+    dp.array[i*3+1]+=dustVel[i].y;
+    dp.array[i*3+2]+=dustVel[i].z;
+    if(dp.array[i*3+1]>50){dp.array[i*3+1]=-50;dp.array[i*3]=(Math.random()-0.5)*200;dp.array[i*3+2]=(Math.random()-0.5)*200;}
+  }
+  dp.needsUpdate=true;
+
+  // Shooting stars
+  shootT+=0.016;
+  if(shootT>1.2+Math.random()*2){spawnShootingStar();shootT=0;}
+  for(let i=shootingStars.length-1;i>=0;i--){
+    const ss=shootingStars[i];
+    const p=ss.mesh.geometry.attributes.position;
+    for(let j=0;j<p.count;j++){p.array[j*3]+=ss.dir.x*ss.speed;p.array[j*3+1]+=ss.dir.y*ss.speed;p.array[j*3+2]+=ss.dir.z*ss.speed;}
+    p.needsUpdate=true;
+    ss.life+=0.016;ss.mesh.material.opacity=Math.max(0,0.9-ss.life*0.4);
+    if(ss.life>2.5){scene.remove(ss.mesh);ss.mesh.geometry.dispose();ss.mesh.material.dispose();shootingStars.splice(i,1);}
+  }
+
+  // Pulse waves
+  pulseT+=0.016;
+  if(pulseT>3){spawnPulse();pulseT=0;}
+  for(let i=pulseRings.length-1;i>=0;i--){
+    const pr=pulseRings[i];
+    pr.scale+=0.4; pr.life+=0.008;
+    pr.mesh.scale.set(pr.scale,pr.scale,1);
+    pr.mesh.material.opacity=Math.max(0,0.3-pr.life);
+    if(pr.life>1){scene.remove(pr.mesh);pr.mesh.geometry.dispose();pr.mesh.material.dispose();pulseRings.splice(i,1);}
+  }
+
+  // Singularity
+  singularity.children.forEach(c=>{
+    if(c.userData.rotX){c.rotation.x+=c.userData.rotX;c.rotation.z+=c.userData.rotZ;}
+  });
+  coreOrb.scale.setScalar(1+Math.sin(t*1.2)*0.2);
+  wisps.rotation.y=t*0.15;
+  wisps.rotation.x=Math.sin(t*0.2)*0.1;
+
+  // Nebula rotation
+  scene.traverse(obj=>{if(obj.userData.rotSpeed)obj.rotation.y+=obj.userData.rotSpeed;});
+
+  // Aurora
+  auroraUniforms.forEach(u=>u.uTime.value=t);
+
+  // Lights dance
+  centerLight.color.setHSL((t*0.015)%1,0.6,0.5);
+  centerLight.intensity=2.5+Math.sin(t*1.5)*0.5;
+  greenLight.position.x=Math.cos(t*0.3)*45;
+  greenLight.position.z=Math.sin(t*0.3)*45;
+  redLight.position.x=Math.cos(t*0.3+Math.PI)*45;
+  redLight.position.z=Math.sin(t*0.3+Math.PI)*45;
+
+  // Film grain time
+  filmPass.uniforms.time.value=t*100;
+
+  composer.render();
+}
+animate();
+
+// ━━━ RESIZE ━━━
+addEventListener('resize',()=>{
+  camera.aspect=innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth,innerHeight);
+  composer.setSize(innerWidth,innerHeight);
+});
+</script>
+</body>
+</html>
